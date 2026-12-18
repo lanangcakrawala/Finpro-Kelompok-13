@@ -15,5 +15,4 @@ This directory contains hardware wiring documentation for the Digital Vending Ma
 
 - Zybo Z7-10 operates with 3.3V GPIO logic.
 - LCD1602 I2C uses a 5V power supply.
-- A bidirectional logic level converter is used between the Zybo and LCD.
 - All components share a common ground.
