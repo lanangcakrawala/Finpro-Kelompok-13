@@ -81,5 +81,5 @@ set_property -dict { PACKAGE_PIN D18 IOSTANDARD LVCMOS33 } \
 [get_ports { leds[3] }]
 
 ## LCD1602 I2C - Pmod JE
-set_property -dict { PACKAGE_PIN V12 IOSTANDARD LVCMOS33 } [get_ports { lcd_scl }];
-set_property -dict { PACKAGE_PIN W16 IOSTANDARD LVCMOS33 } [get_ports { lcd_sda }];
+set_property -dict { PACKAGE_PIN V12 IOSTANDARD LVCMOS33 } [get_ports { lcd_scl }]; 
+set_property -dict { PACKAGE_PIN W16 IOSTANDARD LVCMOS33 } [get_ports { lcd_sda }]; 

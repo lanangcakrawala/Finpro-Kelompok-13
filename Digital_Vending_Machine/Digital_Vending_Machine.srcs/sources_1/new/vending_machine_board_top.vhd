@@ -3,6 +3,9 @@ library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
 
+library UNISIM;
+use UNISIM.VComponents.all;
+
 entity vending_machine_board_top is
     generic (
         CLK_FREQ_HZ : positive := 125_000_000;
@@ -17,12 +20,11 @@ entity vending_machine_board_top is
 
         leds : out std_logic_vector(3 downto 0);
 
-        -- LCD1602 I2C interface
+        -- LCD1602 I2C physical interface
         lcd_scl : inout std_logic;
         lcd_sda : inout std_logic
     );
 end entity vending_machine_board_top;
-
 
 architecture Structural of vending_machine_board_top is
 
@@ -35,13 +37,11 @@ architecture Structural of vending_machine_board_top is
     signal por_counter : natural range 0 to POR_CYCLES := 0;
     signal reset_internal : std_logic := '1';
 
-
     --------------------------------------------------
     -- BUTTON DEBOUNCER
     --------------------------------------------------
 
     signal button_pulse : std_logic_vector(3 downto 0);
-
 
     --------------------------------------------------
     -- VENDING MACHINE DEBUG SIGNALS
@@ -56,14 +56,12 @@ architecture Structural of vending_machine_board_top is
     signal promo_active_signal  : std_logic;
     signal admin_mode_signal    : std_logic;
 
-
     --------------------------------------------------
     -- LCD DISPLAY FORMATTER SIGNALS
     --------------------------------------------------
 
     signal lcd_line1 : std_logic_vector(127 downto 0);
     signal lcd_line2 : std_logic_vector(127 downto 0);
-
 
     --------------------------------------------------
     -- LCD FORMATTER PIPELINE REGISTERS
@@ -72,7 +70,6 @@ architecture Structural of vending_machine_board_top is
     signal lcd_line1_reg : std_logic_vector(127 downto 0);
     signal lcd_line2_reg : std_logic_vector(127 downto 0);
 
-
     --------------------------------------------------
     -- LCD1602 CONTROLLER STATUS
     --------------------------------------------------
@@ -80,6 +77,18 @@ architecture Structural of vending_machine_board_top is
     signal lcd_ready_signal : std_logic;
     signal lcd_error_signal : std_logic;
 
+    --------------------------------------------------
+    -- LCD I2C OPEN-DRAIN SIGNALS
+    --------------------------------------------------
+
+    signal lcd_scl_drive_low : std_logic;
+    signal lcd_sda_drive_low : std_logic;
+
+    signal lcd_scl_in : std_logic;
+    signal lcd_sda_in : std_logic;
+
+    signal lcd_scl_t : std_logic;
+    signal lcd_sda_t : std_logic;
 
 begin
 
@@ -89,28 +98,35 @@ begin
 
     POR_PROCESS : process(clk_125mhz)
     begin
+
         if rising_edge(clk_125mhz) then
 
             if por_counter < POR_CYCLES then
+
                 por_counter <= por_counter + 1;
                 reset_internal <= '1';
+
             else
+
                 reset_internal <= '0';
+
             end if;
 
         end if;
-    end process;
 
+    end process;
 
     --------------------------------------------------
     -- 2. BUTTON DEBOUNCER
     --------------------------------------------------
 
     BUTTON_INST : entity work.button_debouncer
+
         generic map (
             CLK_FREQ_HZ => CLK_FREQ_HZ,
             DEBOUNCE_MS => DEBOUNCE_MS
         )
+
         port map (
             clk => clk_125mhz,
             reset => reset_internal,
@@ -118,17 +134,18 @@ begin
             button_pulse_out => button_pulse
         );
 
-
     --------------------------------------------------
     -- 3. VENDING MACHINE SYSTEM
     --------------------------------------------------
 
     VENDING_INST : entity work.vending_machine_top
+
         generic map (
             CLK_FREQ_HZ          => CLK_FREQ_HZ,
             SUCCESS_DURATION_SEC => 2,
             ERROR_DURATION_SEC   => 2
         )
+
         port map (
             clk => clk_125mhz,
             reset => reset_internal,
@@ -152,12 +169,12 @@ begin
             admin_mode_debug    => admin_mode_signal
         );
 
-
     --------------------------------------------------
     -- 4. LCD DISPLAY FORMATTER
     --------------------------------------------------
 
     LCD_FORMATTER_INST : entity work.lcd_display_formatter
+
         port map (
             state_code    => state_code_signal,
             product_id    => product_id_signal,
@@ -171,13 +188,13 @@ begin
             line2_out => lcd_line2
         );
 
-
     --------------------------------------------------
     -- 5. LCD FORMATTER PIPELINE
     --------------------------------------------------
 
     LCD_PIPELINE_PROCESS : process(clk_125mhz)
     begin
+
         if rising_edge(clk_125mhz) then
 
             if reset_internal = '1' then
@@ -193,19 +210,48 @@ begin
             end if;
 
         end if;
+
     end process;
 
+    --------------------------------------------------
+    -- 6. LCD I2C PHYSICAL I/O BUFFERS
+    --------------------------------------------------
+
+    -- IOBUF.T = '0': drive output.
+    -- IOBUF.T = '1': high impedance.
+    -- IOBUF.I is always '0' for open-drain operation.
+
+    lcd_scl_t <= not lcd_scl_drive_low;
+    lcd_sda_t <= not lcd_sda_drive_low;
+
+    LCD_SCL_IOBUF : IOBUF
+        port map (
+            I  => '0',
+            O  => lcd_scl_in,
+            IO => lcd_scl,
+            T  => lcd_scl_t
+        );
+
+    LCD_SDA_IOBUF : IOBUF
+        port map (
+            I  => '0',
+            O  => lcd_sda_in,
+            IO => lcd_sda,
+            T  => lcd_sda_t
+        );
 
     --------------------------------------------------
-    -- 6. LCD1602 I2C CONTROLLER
+    -- 7. LCD1602 I2C CONTROLLER
     --------------------------------------------------
 
     LCD_CONTROLLER_INST : entity work.lcd1602_controller
+
         generic map (
             CLK_FREQ_HZ => CLK_FREQ_HZ,
             I2C_FREQ_HZ => 100_000,
             LCD_ADDRESS => "0100111"
         )
+
         port map (
             clk => clk_125mhz,
             reset => reset_internal,
@@ -216,8 +262,11 @@ begin
             lcd_ready => lcd_ready_signal,
             lcd_error => lcd_error_signal,
 
-            scl => lcd_scl,
-            sda => lcd_sda
+            scl_drive_low => lcd_scl_drive_low,
+            sda_drive_low => lcd_sda_drive_low,
+
+            scl_in => lcd_scl_in,
+            sda_in => lcd_sda_in
         );
 
 end architecture Structural;

@@ -10,20 +10,24 @@ entity lcd1602_controller is
         LCD_ADDRESS : std_logic_vector(6 downto 0) := "0100111"
     );
     port (
-        clk       : in    std_logic;
-        reset     : in    std_logic;
+        clk       : in std_logic;
+        reset     : in std_logic;
 
-        line1_in  : in    std_logic_vector(127 downto 0);
-        line2_in  : in    std_logic_vector(127 downto 0);
+        line1_in  : in std_logic_vector(127 downto 0);
+        line2_in  : in std_logic_vector(127 downto 0);
 
-        lcd_ready : out   std_logic;
-        lcd_error : out   std_logic;
+        lcd_ready : out std_logic;
+        lcd_error : out std_logic;
 
-        scl       : inout std_logic;
-        sda       : inout std_logic
+        -- Open-drain control
+        scl_drive_low : out std_logic;
+        sda_drive_low : out std_logic;
+
+        -- Physical bus feedback
+        scl_in : in std_logic;
+        sda_in : in std_logic
     );
 end entity lcd1602_controller;
-
 
 architecture Behavioral of lcd1602_controller is
 
@@ -37,7 +41,6 @@ architecture Behavioral of lcd1602_controller is
     signal i2c_busy      : std_logic;
     signal i2c_done      : std_logic;
     signal i2c_ack_error : std_logic;
-
 
     --------------------------------------------------
     -- FSM
@@ -70,7 +73,6 @@ architecture Behavioral of lcd1602_controller is
     signal state     : state_type := POWER_DELAY;
     signal operation : operation_type := INIT_OPERATION;
 
-
     --------------------------------------------------
     -- LCD DATA
     --------------------------------------------------
@@ -83,7 +85,6 @@ architecture Behavioral of lcd1602_controller is
     signal char_index : integer range 0 to 15 := 0;
 
     signal raw_nibble : std_logic := '0';
-
 
     --------------------------------------------------
     -- DELAY
@@ -104,9 +105,8 @@ architecture Behavioral of lcd1602_controller is
     signal delay_counter : natural := 0;
     signal delay_target  : natural := 0;
 
-
     --------------------------------------------------
-    -- HELPER FUNCTION: GET CHARACTER
+    -- HELPER FUNCTION
     --------------------------------------------------
 
     function get_char (
@@ -119,7 +119,6 @@ architecture Behavioral of lcd1602_controller is
             120 - (index * 8)
         );
     end function;
-
 
     --------------------------------------------------
     -- PCF8574 OUTPUT FORMAT
@@ -151,7 +150,6 @@ architecture Behavioral of lcd1602_controller is
 
     end function;
 
-
 begin
 
     --------------------------------------------------
@@ -177,10 +175,12 @@ begin
             done       => i2c_done,
             ack_error  => i2c_ack_error,
 
-            scl        => scl,
-            sda        => sda
-        );
+            scl_drive_low => scl_drive_low,
+            sda_drive_low => sda_drive_low,
 
+            scl_in => scl_in,
+            sda_in => sda_in
+        );
 
     --------------------------------------------------
     -- STATUS OUTPUTS
@@ -189,15 +189,13 @@ begin
     lcd_ready <= '1' when state = UPDATE_DELAY else '0';
     lcd_error <= '1' when state = ERROR_STATE else '0';
 
-
     --------------------------------------------------
     -- MAIN CONTROLLER FSM
     --------------------------------------------------
 
     process(clk)
 
-        variable nibble_value :
-            std_logic_vector(3 downto 0);
+        variable nibble_value : std_logic_vector(3 downto 0);
 
     begin
 
@@ -225,7 +223,6 @@ begin
 
             else
 
-                -- Default: one-clock start pulse
                 i2c_start <= '0';
 
                 case state is
@@ -237,15 +234,11 @@ begin
                     when POWER_DELAY =>
 
                         if delay_counter < delay_target then
-
                             delay_counter <= delay_counter + 1;
-
                         else
 
                             delay_counter <= 0;
 
-                            -- After clear display command,
-                            -- continue to line 1.
                             if init_index = 7 then
                                 state <= SET_LINE1;
                             else
@@ -253,7 +246,6 @@ begin
                             end if;
 
                         end if;
-
 
                     ----------------------------------
                     -- LOAD INITIALIZATION SEQUENCE
@@ -265,41 +257,31 @@ begin
 
                         case init_index is
 
-                            -- First three raw 0x3 nibbles
                             when 0 | 1 | 2 =>
-
                                 raw_nibble <= '1';
                                 lcd_byte <= x"30";
 
-                            -- Raw 0x2 nibble
                             when 3 =>
-
                                 raw_nibble <= '1';
                                 lcd_byte <= x"20";
 
-                            -- Normal LCD commands
                             when 4 =>
-
                                 raw_nibble <= '0';
                                 lcd_byte <= x"28";
 
                             when 5 =>
-
                                 raw_nibble <= '0';
                                 lcd_byte <= x"0C";
 
                             when 6 =>
-
                                 raw_nibble <= '0';
                                 lcd_byte <= x"06";
 
                             when 7 =>
-
                                 raw_nibble <= '0';
                                 lcd_byte <= x"01";
 
                             when others =>
-
                                 raw_nibble <= '0';
                                 lcd_byte <= x"00";
 
@@ -309,7 +291,6 @@ begin
                         operation <= INIT_OPERATION;
 
                         state <= PREPARE_NIBBLE;
-
 
                     ----------------------------------
                     -- PREPARE LCD NIBBLE OR BYTE
@@ -322,17 +303,13 @@ begin
                             nibble_value := lcd_byte(7 downto 4);
 
                             if phase = 0 then
-
                                 i2c_data <= make_pcf_data(
                                     nibble_value, lcd_rs, '1'
                                 );
-
                             else
-
                                 i2c_data <= make_pcf_data(
                                     nibble_value, lcd_rs, '0'
                                 );
-
                             end if;
 
                         else
@@ -367,7 +344,6 @@ begin
 
                         state <= SEND_I2C;
 
-
                     ----------------------------------
                     -- START I2C TRANSACTION
                     ----------------------------------
@@ -377,7 +353,6 @@ begin
                         i2c_start <= '1';
                         state <= WAIT_I2C;
 
-
                     ----------------------------------
                     -- WAIT FOR I2C MASTER
                     ----------------------------------
@@ -385,11 +360,8 @@ begin
                     when WAIT_I2C =>
 
                         if i2c_done = '1' then
-
                             state <= CHECK_I2C;
-
                         end if;
-
 
                     ----------------------------------
                     -- CHECK ACK RESULT
@@ -406,14 +378,10 @@ begin
                             if raw_nibble = '1' then
 
                                 if phase = 0 then
-
                                     phase <= 1;
                                     state <= PREPARE_NIBBLE;
-
                                 else
-
                                     state <= NEXT_INIT;
-
                                 end if;
 
                             else
@@ -445,16 +413,12 @@ begin
                                         when LINE2_CHARACTER =>
 
                                             if char_index = 15 then
-
                                                 delay_counter <= 0;
                                                 delay_target <= UPDATE_DELAY_CYCLES;
                                                 state <= UPDATE_DELAY;
-
                                             else
-
                                                 char_index <= char_index + 1;
                                                 state <= SEND_LINE2;
-
                                             end if;
 
                                     end case;
@@ -470,7 +434,6 @@ begin
 
                         end if;
 
-
                     ----------------------------------
                     -- NEXT INITIALIZATION COMMAND
                     ----------------------------------
@@ -479,8 +442,6 @@ begin
 
                         if init_index = 7 then
 
-                            -- Clear display command completed.
-                            -- Wait 2 ms before continuing.
                             delay_counter <= 0;
                             delay_target <= CLEAR_DELAY_CYCLES;
                             state <= POWER_DELAY;
@@ -490,15 +451,12 @@ begin
                             init_index <= init_index + 1;
                             phase <= 0;
 
-                            -- Wait after the first 0x3 nibble
                             if init_index = 0 then
 
                                 delay_counter <= 0;
                                 delay_target <= INIT_DELAY_CYCLES;
                                 state <= POWER_DELAY;
 
-                            -- Short settling delay after other
-                            -- raw initialization nibbles
                             elsif init_index < 3 then
 
                                 delay_counter <= 0;
@@ -512,7 +470,6 @@ begin
                             end if;
 
                         end if;
-
 
                     ----------------------------------
                     -- SET CURSOR TO LINE 1
@@ -529,7 +486,6 @@ begin
 
                         state <= PREPARE_NIBBLE;
 
-
                     ----------------------------------
                     -- SEND LINE 1 CHARACTERS
                     ----------------------------------
@@ -544,7 +500,6 @@ begin
                         operation <= LINE1_CHARACTER;
 
                         state <= PREPARE_NIBBLE;
-
 
                     ----------------------------------
                     -- SET CURSOR TO LINE 2
@@ -561,7 +516,6 @@ begin
 
                         state <= PREPARE_NIBBLE;
 
-
                     ----------------------------------
                     -- SEND LINE 2 CHARACTERS
                     ----------------------------------
@@ -577,7 +531,6 @@ begin
 
                         state <= PREPARE_NIBBLE;
 
-
                     ----------------------------------
                     -- WAIT BEFORE REFRESHING DISPLAY
                     ----------------------------------
@@ -585,16 +538,11 @@ begin
                     when UPDATE_DELAY =>
 
                         if delay_counter < delay_target then
-
                             delay_counter <= delay_counter + 1;
-
                         else
-
                             delay_counter <= 0;
                             state <= SET_LINE1;
-
                         end if;
-
 
                     ----------------------------------
                     -- I2C ERROR
@@ -603,11 +551,6 @@ begin
                     when ERROR_STATE =>
 
                         state <= ERROR_STATE;
-
-
-                    ----------------------------------
-                    -- DEFAULT STATE
-                    ----------------------------------
 
                     when others =>
 

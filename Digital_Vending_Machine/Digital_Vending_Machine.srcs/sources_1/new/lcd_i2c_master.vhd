@@ -20,30 +20,23 @@ entity lcd_i2c_master is
         done       : out std_logic;
         ack_error  : out std_logic;
 
-        scl        : inout std_logic;
-        sda        : inout std_logic
+        -- Open-drain control: '1' means pull the bus LOW.
+        scl_drive_low : out std_logic;
+        sda_drive_low : out std_logic;
+
+        -- Actual physical bus feedback.
+        scl_in : in std_logic;
+        sda_in : in std_logic
     );
 end entity lcd_i2c_master;
 
-
 architecture Behavioral of lcd_i2c_master is
-
-    --------------------------------------------------
-    -- CLOCK DIVIDER
-    --------------------------------------------------
 
     constant DIVIDER : positive :=
         CLK_FREQ_HZ / (I2C_FREQ_HZ * 2);
 
-    signal divider_counter :
-        natural range 0 to DIVIDER - 1 := 0;
-
+    signal divider_counter : natural range 0 to DIVIDER - 1 := 0;
     signal tick : std_logic := '0';
-
-
-    --------------------------------------------------
-    -- FSM STATES
-    --------------------------------------------------
 
     type state_type is (
         IDLE,
@@ -60,33 +53,14 @@ architecture Behavioral of lcd_i2c_master is
 
     signal state : state_type := IDLE;
 
-
-    --------------------------------------------------
-    -- DATA REGISTERS
-    --------------------------------------------------
-
-    signal data_reg : std_logic_vector(7 downto 0)
-        := (others => '0');
-
-    signal tx_shift : std_logic_vector(7 downto 0)
-        := (others => '0');
+    signal data_reg : std_logic_vector(7 downto 0) := (others => '0');
+    signal tx_shift : std_logic_vector(7 downto 0) := (others => '0');
 
     signal bit_index : integer range 0 to 7 := 7;
-
     signal address_ack_phase : std_logic := '1';
 
-
-    --------------------------------------------------
-    -- STATUS REGISTERS
-    --------------------------------------------------
-
     signal ack_error_reg : std_logic := '0';
-    signal done_reg      : std_logic := '0';
-
-
-    --------------------------------------------------
-    -- OPEN-DRAIN CONTROL
-    --------------------------------------------------
+    signal done_reg : std_logic := '0';
 
     signal scl_pull_low : std_logic := '0';
     signal sda_pull_low : std_logic := '0';
@@ -94,25 +68,22 @@ architecture Behavioral of lcd_i2c_master is
 begin
 
     --------------------------------------------------
-    -- OPEN-DRAIN OUTPUTS
+    -- OPEN-DRAIN CONTROL OUTPUTS
     --------------------------------------------------
 
-    scl <= '0' when scl_pull_low = '1' else 'Z';
-
-    sda <= '0' when sda_pull_low = '1' else 'Z';
-
+    scl_drive_low <= scl_pull_low;
+    sda_drive_low <= sda_pull_low;
 
     --------------------------------------------------
-    -- OUTPUT STATUS
+    -- STATUS OUTPUTS
     --------------------------------------------------
 
     busy      <= '0' when state = IDLE else '1';
     done      <= done_reg;
     ack_error <= ack_error_reg;
 
-
     --------------------------------------------------
-    -- OUTPUT CONTROL BASED ON FSM
+    -- OPEN-DRAIN OUTPUT CONTROL
     --------------------------------------------------
 
     process(state, tx_shift, bit_index)
@@ -133,7 +104,6 @@ begin
                 sda_pull_low <= '1';
 
             when BIT_LOW =>
-
                 scl_pull_low <= '1';
 
                 if tx_shift(bit_index) = '0' then
@@ -141,7 +111,6 @@ begin
                 end if;
 
             when BIT_HIGH =>
-
                 if tx_shift(bit_index) = '0' then
                     sda_pull_low <= '1';
                 end if;
@@ -153,7 +122,6 @@ begin
                 null;
 
             when STOP_LOW =>
-
                 scl_pull_low <= '1';
                 sda_pull_low <= '1';
 
@@ -167,7 +135,6 @@ begin
 
     end process;
 
-
     --------------------------------------------------
     -- CLOCK DIVIDER
     --------------------------------------------------
@@ -178,7 +145,6 @@ begin
         if rising_edge(clk) then
 
             if reset = '1' then
-
                 divider_counter <= 0;
                 tick <= '0';
 
@@ -187,14 +153,10 @@ begin
                 tick <= '0';
 
                 if divider_counter = DIVIDER - 1 then
-
                     divider_counter <= 0;
                     tick <= '1';
-
                 else
-
                     divider_counter <= divider_counter + 1;
-
                 end if;
 
             end if;
@@ -202,7 +164,6 @@ begin
         end if;
 
     end process;
-
 
     --------------------------------------------------
     -- I2C MASTER FSM
@@ -231,7 +192,7 @@ begin
                 done_reg <= '0';
 
                 --------------------------------------
-                -- IDLE: CAPTURE START IMMEDIATELY
+                -- IDLE
                 --------------------------------------
 
                 if state = IDLE then
@@ -239,7 +200,6 @@ begin
                     if start = '1' then
 
                         data_reg <= data_in;
-
                         tx_shift <= slave_addr & '0';
 
                         bit_index <= 7;
@@ -251,23 +211,19 @@ begin
 
                     end if;
 
-
-                --------------------------------------
-                -- FSM OPERATION
-                --------------------------------------
-
                 elsif tick = '1' then
 
                     case state is
 
                         --------------------------------
-                        -- START SETUP
+                        -- WAIT FOR BUS TO BE RELEASED
                         --------------------------------
 
                         when START_SETUP =>
 
-                            state <= START_CONDITION;
-
+                            if to_X01(scl_in) = '1' then
+                                state <= START_CONDITION;
+                            end if;
 
                         --------------------------------
                         -- START CONDITION
@@ -277,7 +233,6 @@ begin
 
                             state <= BIT_LOW;
 
-
                         --------------------------------
                         -- TRANSMIT BIT LOW
                         --------------------------------
@@ -286,24 +241,25 @@ begin
 
                             state <= BIT_HIGH;
 
-
                         --------------------------------
                         -- TRANSMIT BIT HIGH
                         --------------------------------
 
                         when BIT_HIGH =>
 
-                            if bit_index = 0 then
+                            -- Wait for physical SCL HIGH.
+                            -- Supports clock stretching.
 
-                                state <= ACK_LOW;
+                            if to_X01(scl_in) = '1' then
 
-                            else
-
-                                bit_index <= bit_index - 1;
-                                state <= BIT_LOW;
+                                if bit_index = 0 then
+                                    state <= ACK_LOW;
+                                else
+                                    bit_index <= bit_index - 1;
+                                    state <= BIT_LOW;
+                                end if;
 
                             end if;
-
 
                         --------------------------------
                         -- ACK LOW
@@ -313,44 +269,47 @@ begin
 
                             state <= ACK_HIGH;
 
-
                         --------------------------------
                         -- ACK HIGH
                         --------------------------------
 
                         when ACK_HIGH =>
 
-                            if to_X01(sda) /= '0' then
+                            -- Sample ACK only when SCL is HIGH.
 
-                                -- NACK RECEIVED
+                            if to_X01(scl_in) = '1' then
 
-                                ack_error_reg <= '1';
-                                state <= STOP_LOW;
+                                if to_X01(sda_in) /= '0' then
 
-                            else
+                                    -- NACK RECEIVED
 
-                                if address_ack_phase = '1' then
-
-                                    -- ADDRESS ACK RECEIVED
-
-                                    tx_shift <= data_reg;
-
-                                    bit_index <= 7;
-
-                                    address_ack_phase <= '0';
-
-                                    state <= BIT_LOW;
+                                    ack_error_reg <= '1';
+                                    state <= STOP_LOW;
 
                                 else
 
-                                    -- DATA ACK RECEIVED
+                                    if address_ack_phase = '1' then
 
-                                    state <= STOP_LOW;
+                                        -- ADDRESS ACK
+
+                                        tx_shift <= data_reg;
+                                        bit_index <= 7;
+
+                                        address_ack_phase <= '0';
+
+                                        state <= BIT_LOW;
+
+                                    else
+
+                                        -- DATA ACK
+
+                                        state <= STOP_LOW;
+
+                                    end if;
 
                                 end if;
 
                             end if;
-
 
                         --------------------------------
                         -- STOP LOW
@@ -360,15 +319,15 @@ begin
 
                             state <= STOP_HIGH;
 
-
                         --------------------------------
                         -- STOP HIGH
                         --------------------------------
 
                         when STOP_HIGH =>
 
-                            state <= STOP_RELEASE;
-
+                            if to_X01(scl_in) = '1' then
+                                state <= STOP_RELEASE;
+                            end if;
 
                         --------------------------------
                         -- STOP RELEASE
@@ -377,16 +336,9 @@ begin
                         when STOP_RELEASE =>
 
                             done_reg <= '1';
-
                             state <= IDLE;
 
-
-                        --------------------------------
-                        -- IDLE
-                        --------------------------------
-
                         when IDLE =>
-
                             null;
 
                     end case;
