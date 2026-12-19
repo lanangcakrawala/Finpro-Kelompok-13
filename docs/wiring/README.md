@@ -1,18 +1,25 @@
 # Hardware Wiring Documentation
 
-This directory contains hardware wiring documentation for the Digital Vending Machine project.
+This directory contains the hardware wiring documentation for the Digital Vending Machine project.
 
 ## Hardware Components
 
 - Digilent Zybo Z7-10
-- LCD1602 I2C Display
-- BSS138 Bidirectional Logic Level Converter
+- LCD1602 with I2C backpack
 - Arduino UNO (5V power source)
-- Breadboard and jumper wires
+- Breadboard
+- Jumper wires
 
+## LCD1602 to Zybo Z7-10 Connections
 
-## Notes
+LCD1602 Pin -> Zybo Z7-10 Pin
+SDA -> W16 (JE2) 
+SCL -> V12 (JE1) 
+VCC -> Arduino 5V 
+GND -> Common GND 
 
-- Zybo Z7-10 operates with 3.3V GPIO logic.
-- LCD1602 I2C uses a 5V power supply.
-- All components share a common ground.
+## Power Connections
+
+- LCD VCC is supplied by Arduino 5V.
+- Zybo GND and LCD GND share a common ground.
+- Zybo 3V3 is not connected.
